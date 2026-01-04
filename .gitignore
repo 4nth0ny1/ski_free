@@ -1,0 +1,72 @@
+# =========================
+# Visual Studio / MSVC
+# =========================
+
+.vs/
+*.VC.db
+*.VC.opendb
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# =========================
+# Build output directories
+# =========================
+
+Debug/
+Release/
+x64/
+x86/
+Win32/
+build/
+out/
+
+# =========================
+# Object / binary files
+# =========================
+
+*.obj
+*.exe
+*.dll
+*.lib
+*.pdb
+*.ilk
+*.exp
+*.idb
+*.iobj
+*.ipdb
+
+# =========================
+# Intermediate files
+# =========================
+
+*.tlog
+*.log
+*.lastbuildstate
+*.cache
+*.res
+*.aps
+
+# =========================
+# Precompiled headers
+# =========================
+
+*.pch
+
+# =========================
+# CMake (if used later)
+# =========================
+
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# =========================
+# OS / editor junk
+# =========================
+
+.DS_Store
+Thumbs.db
+desktop.ini
