@@ -29,8 +29,18 @@ struct win32_window_dimension {
     int Height;
 };
 
+struct player {
+    int X;
+    int Y;
+    int Width;
+    int Height;
+    uint32 Color;
+};
+
 global_variable bool GlobalRunning;
 global_variable win32_offscreen_buffer GlobalBackbuffer;
+global_variable player GlobalPlayer;
+
 
 win32_window_dimension Win32GetWindowDimension(HWND Window) {
     win32_window_dimension Result;
@@ -50,14 +60,73 @@ DrawRectangle(win32_offscreen_buffer* Buffer, int MinX, int MinY, int MaxX, int 
     if (MaxX > Buffer->Width) MaxX = Buffer->Width;
     if (MaxY > Buffer->Height) MaxY = Buffer->Height;
 
-    uint8* Row = ((uint8*)Buffer->Memory + MinX * Buffer->BytesPerPixel + MinY * Buffer->Pitch);
-    for (int Y = MinY; Y < MaxY; ++Y) {
-        uint32* Pixel = (uint32*)Row + MinX;
-        for (int X = MinX; X < MaxX; ++X) {
-            *Pixel++ = Color;
+    uint8* Row = (uint8*)Buffer->Memory + (MinY * Buffer->Pitch) + (MinX * Buffer->BytesPerPixel);
+
+    for (int Y = MinY; Y < MaxY; Y += 1) {
+        uint32* Pixel = (uint32*)Row;
+
+        for (int X = MinX; X < MaxX; X += 1) {
+            *Pixel = Color;
+            Pixel += 1;
         }
+
         Row += Buffer->Pitch;
     }
+}
+
+int grid[12][20] = {
+    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,2,2,2,2,2,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,3,3,3,3,3,3,3,3,0,0,0,0,0,0,1},
+    {1,0,0,0,4,4,4,4,4,4,4,4,4,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,2,2,2,2,2,2,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
+};
+
+internal void
+DrawTileMap(win32_offscreen_buffer* Buffer, int grid[12][20]) {
+    uint32 c1 = 0x00202020;
+    uint32 c2 = 0x00967969;
+    uint32 c3 = 0x0022DDAA;
+    uint32 c4 = 0x00FF3311;
+    uint32 c5 = 0x00DDDDAA;
+
+    int tileSize = 64; // this needs to be adjusted more, because it feels too close for me. had to multiply 32 * 2 to get it to get the full length of window
+
+    for (int row = 0; row < 12; row += 1) {
+        for (int col = 0; col < 20; col += 1) {
+            int value = grid[row][col];                     // get the value of the map spot
+
+            uint32 color;
+            if (value == 0) color = c1;
+            else if (value == 1) color = c2;
+            else if (value == 2) color = c3;
+            else if (value == 3) color = c4;
+            else if (value == 4) color = c5;
+
+            int left = col * tileSize;                      // create the coordinates 
+            int top = row * tileSize;
+            int right = left + tileSize;
+            int bottom = top + tileSize;
+
+            DrawRectangle(Buffer, left, top, right, bottom, color); // create the Rectangle
+        }
+    }
+}
+
+internal void
+DrawPlayer(win32_offscreen_buffer* Buffer, player* p) {
+
+    int right = p->X + p->Width;
+    int bottom = p->Y + p->Height;
+
+    DrawRectangle(Buffer, p->X, p->Y, right, bottom, p->Color);
 }
 
 internal void
@@ -82,6 +151,29 @@ Win32DrawTextOverlayBottomLeft(HWND Window, int MarginX, int MarginY, const char
     ReleaseDC(Window, DC);
 }
 
+
+internal void
+ProcessPlayerInput() {
+    bool LeftKeyIsDown;
+    bool RightKeyIsDown;
+    bool LeftKeyWasDown;
+    bool RightKeyWasDown;
+
+    LeftKeyIsDown = (GetAsyncKeyState(VK_LEFT) & 0x8000) || (GetAsyncKeyState('A') & 0x8000);
+    RightKeyIsDown = (GetAsyncKeyState(VK_RIGHT) & 0x8000) || (GetAsyncKeyState('D') & 0x8000);
+
+    if (LeftKeyIsDown) {
+        if (GlobalPlayer.X > 64) GlobalPlayer.X--;
+    }
+    if (RightKeyIsDown) {
+        if (GlobalPlayer.X < 1152) GlobalPlayer.X++;
+    }
+
+    LeftKeyWasDown = LeftKeyIsDown;
+    RightKeyWasDown = RightKeyIsDown;
+
+}
+
 internal void
 ClearBackbuffer(win32_offscreen_buffer* Buffer, uint32 Color) {
     DrawRectangle(Buffer, 0, 0, Buffer->Width, Buffer->Height, Color);
@@ -98,6 +190,7 @@ Win32ResizeDIBSection(win32_offscreen_buffer* Buffer, int Width, int Height) {
     Buffer->Height = Height;
 
     int BytesPerPixel = 4;
+    Buffer->BytesPerPixel = BytesPerPixel;
 
     Buffer->Info.bmiHeader.biSize = sizeof(Buffer->Info.bmiHeader);
     Buffer->Info.bmiHeader.biWidth = Buffer->Width;
@@ -179,16 +272,14 @@ Win32MainWindowCallback(HWND Window,
     return(Result);
 }
 
-int CALLBACK 
-WinMain(
-    HINSTANCE Instance, 
-    HINSTANCE PrevInstance, 
-    LPSTR CommandLine, 
-    int ShowCode) 
-{
+int CALLBACK
+WinMain(HINSTANCE Instance,
+        HINSTANCE PrevInstance,
+        LPSTR CommandLine,
+        int ShowCode) {
     WNDCLASS WindowClass = {};
 
-    Win32ResizeDIBSection(&GlobalBackbuffer, 1280, 720);
+    Win32ResizeDIBSection(&GlobalBackbuffer, 1280, 768); // 1280/32 = 40, 720/32 = 25 
 
     // TODO: Check if HREDRAW/VREDRAW/OWNDC still matter
     WindowClass.lpfnWndProc = Win32MainWindowCallback;
@@ -215,8 +306,11 @@ WinMain(
 
             HDC DeviceContext = GetDC(Window);
 
-            int XOffset = 0;
-            int YOffset = 0;
+            GlobalPlayer.X = 600;
+            GlobalPlayer.Y = 600;
+            GlobalPlayer.Width = 64;
+            GlobalPlayer.Height = 64;
+            GlobalPlayer.Color = 0x00FF69B4;
 
             GlobalRunning = true;
             while (GlobalRunning) {
@@ -230,15 +324,20 @@ WinMain(
                     DispatchMessageA(&Message);
                 }
 
+                // ProcessInput
+                ProcessPlayerInput();
 
+                // Game Rendering
                 ClearBackbuffer(&GlobalBackbuffer, 0x00202020);
-                DrawRectangle(&GlobalBackbuffer, 50, 50, 100, 100, 0x00FFDD11);
+                DrawTileMap(&GlobalBackbuffer, grid);
+                DrawPlayer(&GlobalBackbuffer, &GlobalPlayer);
 
                 HDC DeviceContext = GetDC(Window);
                 win32_window_dimension Dimension = Win32GetWindowDimension(Window);
                 Win32DisplayBufferInWindow(DeviceContext, Dimension.Width, Dimension.Height, GlobalBackbuffer);
                 ReleaseDC(Window, DeviceContext);
 
+                // HUD
                 Win32DrawTextOverlayBottomLeft(Window, 20, 20, "START MENU", RGB(255, 255, 0));
 
             }
