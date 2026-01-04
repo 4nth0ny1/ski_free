@@ -4,6 +4,7 @@
 #define internal static 
 #define local_persist static 
 #define global_variable static
+#define MAX_ROCKS 16
 
 typedef int8_t int8;
 typedef int16_t int16;
@@ -37,10 +38,26 @@ struct player {
     uint32 Color;
 };
 
+struct rock {
+    float X;
+    float Y; 
+    float dX;
+    float dY;
+    float Speed;
+    float Width;
+    float Height;
+    uint32 Color;
+    bool isAlive;
+};
+
 global_variable bool GlobalRunning;
 global_variable win32_offscreen_buffer GlobalBackbuffer;
 global_variable player GlobalPlayer;
 
+global_variable rock Rocks[MAX_ROCKS];
+global_variable int RockCount = 0;
+global_variable bool WaveActive = false;
+global_variable float WaveCooldown = 0.0f;
 
 win32_window_dimension Win32GetWindowDimension(HWND Window) {
     win32_window_dimension Result;
@@ -74,19 +91,45 @@ DrawRectangle(win32_offscreen_buffer* Buffer, int MinX, int MinY, int MaxX, int 
     }
 }
 
+internal void
+Win32DrawTextOverlayBottomLeft(HWND Window, int MarginX, int MarginY, const char* Text, COLORREF Color) {
+    HDC DC = GetDC(Window);
+
+    SetBkMode(DC, TRANSPARENT);
+    SetTextColor(DC, Color);
+
+    RECT Client;
+    GetClientRect(Window, &Client);
+
+    SIZE TextSize;
+    GetTextExtentPoint32A(DC, Text, lstrlenA(Text), &TextSize);
+
+    int X = MarginX;
+    int Y = (Client.bottom - MarginY) - TextSize.cy;
+    if (Y < 0) Y = 0;
+
+    TextOutA(DC, X, Y, Text, lstrlenA(Text));
+
+    ReleaseDC(Window, DC);
+}
+
+// make the screen white 
+// then have rectangles coming from the bottom and moving to the top
+// the player at the top has to move out of the way 
+
 int grid[12][20] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,2,2,2,2,2,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,3,3,3,3,3,3,3,3,0,0,0,0,0,0,1},
-    {1,0,0,0,4,4,4,4,4,4,4,4,4,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,2,2,2,2,2,2,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
 };
 
 internal void
@@ -130,25 +173,80 @@ DrawPlayer(win32_offscreen_buffer* Buffer, player* p) {
 }
 
 internal void
-Win32DrawTextOverlayBottomLeft(HWND Window, int MarginX, int MarginY, const char* Text, COLORREF Color) {
-    HDC DC = GetDC(Window);
+DrawRock(win32_offscreen_buffer* Buffer, rock* r) {
 
-    SetBkMode(DC, TRANSPARENT);
-    SetTextColor(DC, Color);
+    int right = r->X + r->Width;
+    int bottom = r->Y + r->Height;
 
-    RECT Client;
-    GetClientRect(Window, &Client);
+    DrawRectangle(Buffer, r->X, r->Y, right, bottom, r->Color);
+}
 
-    SIZE TextSize;
-    GetTextExtentPoint32A(DC, Text, lstrlenA(Text), &TextSize);
+internal void
+DrawRocks() {
+    for (int i = 0; i < RockCount; i += 1) {
+        rock* r = &Rocks[i];
+        if (r->isAlive) {
+            DrawRock(&GlobalBackbuffer, r);
+        }
+    }
+}
 
-    int X = MarginX;
-    int Y = (Client.bottom - MarginY) - TextSize.cy;
-    if (Y < 0) Y = 0;
+internal void
+SpawnRock(rock* r, float x, float y) {
+    r->X = x;
+    r->Y = y;
+    r->Width = 64;
+    r->Height = 64;
+    r->Speed = 2.0f;
+    r->Color = 0x00DD2525;
+    r->isAlive = true;
+}
 
-    TextOutA(DC, X, Y, Text, lstrlenA(Text));
+internal void
+SpawnRockWave() {
+    RockCount = (rand() % 5) + 3; // 3–7 rocks
 
-    ReleaseDC(Window, DC);
+    if (RockCount > MAX_ROCKS) {
+        RockCount = MAX_ROCKS;
+    }
+
+    for (int i = 0; i < RockCount; i += 1) {
+        float x = 64.0f + (rand() % (GlobalBackbuffer.Width - 128));
+        float y = (float)GlobalBackbuffer.Height + (i * 80);
+
+        SpawnRock(&Rocks[i], x, y);
+    }
+
+    WaveActive = true;
+}
+
+
+
+internal void
+UpdateRocks() {
+    int aliveCount = 0;
+
+    for (int i = 0; i < RockCount; i += 1) {
+        rock* r = &Rocks[i];
+
+        if (!r->isAlive) {
+            continue;
+        }
+
+        r->Y -= r->Speed;
+
+        if (r->Y + r->Height <= 0) {
+            r->isAlive = false;
+        }
+        else {
+            aliveCount += 1;
+        }
+    }
+
+    if (aliveCount == 0 && WaveActive) {
+        WaveActive = false;
+        WaveCooldown = 3.0f; // seconds
+    }
 }
 
 
@@ -307,7 +405,7 @@ WinMain(HINSTANCE Instance,
             HDC DeviceContext = GetDC(Window);
 
             GlobalPlayer.X = 600;
-            GlobalPlayer.Y = 600;
+            GlobalPlayer.Y = 100;
             GlobalPlayer.Width = 64;
             GlobalPlayer.Height = 64;
             GlobalPlayer.Color = 0x00FF69B4;
@@ -327,10 +425,23 @@ WinMain(HINSTANCE Instance,
                 // ProcessInput
                 ProcessPlayerInput();
 
+                // Wave timing
+                if (!WaveActive) {
+                    if (WaveCooldown > 0.0f) {
+                        WaveCooldown -= 0.016f; // ~60 FPS
+                    }
+                    else {
+                        SpawnRockWave();
+                    }
+                }
+                UpdateRocks();
+         
+
                 // Game Rendering
                 ClearBackbuffer(&GlobalBackbuffer, 0x00202020);
                 DrawTileMap(&GlobalBackbuffer, grid);
-                DrawPlayer(&GlobalBackbuffer, &GlobalPlayer);
+                DrawPlayer(&GlobalBackbuffer, &GlobalPlayer);        
+                DrawRocks();
 
                 HDC DeviceContext = GetDC(Window);
                 win32_window_dimension Dimension = Win32GetWindowDimension(Window);
